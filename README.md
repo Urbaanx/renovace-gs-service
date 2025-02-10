@@ -1,6 +1,6 @@
 # gs-service
 
-This project provides a Dockerized Gaussian Splatting engine with Flask API.
+This project provides a Dockerized Gaussian Splatting engine with RabbitMQ.
 
 ## How to Run
 
@@ -12,16 +12,8 @@ git clone https://github.com/PZ-III/gs-service
 cd gs-service
 ```
 
-### 3. Build the Docker Image
+### 3. Open terminal in gs-service directory and run docker-compose
 ```bash
-docker build -t gs-service .
+docker-compose up --build -d
 ```
-### 4. Create a Docker volume to store data outside the container:
-```bash
-docker volume create gs-service-data
-```
-### 5. Run the Container with the volume and GPU support:
-```bash
-docker run -it --gpus all -p 8888:8888 -p 5000:5000 -v gs-service-data:/root/gs-engine gs-service
-```
-### 6. Open Jupyter Notebook using URL given in the terminal
+### 4. For testing on Windows access containers through Docker Desktop:

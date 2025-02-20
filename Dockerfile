@@ -1,6 +1,7 @@
 FROM ghcr.io/nerfstudio-project/nerfstudio:latest
 
 RUN python3 -m pip install --no-cache-dir pika
+RUN python3 -m pip install --no-cache-dir azure.storage.blob
 
 COPY listener.py /app/listener.py
 

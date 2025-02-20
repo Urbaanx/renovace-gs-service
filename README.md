@@ -16,4 +16,4 @@ cd gs-service
 ```bash
 docker-compose up --build -d
 ```
-### 4. For testing on Windows access containers through Docker Desktop:
+### 4. For testing on Windows access containers through Docker Desktop

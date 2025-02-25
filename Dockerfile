@@ -4,6 +4,7 @@ RUN python3 -m pip install --no-cache-dir pika
 RUN python3 -m pip install --no-cache-dir azure.storage.blob
 
 COPY listener.py /app/listener.py
+COPY convert.py /app/convert.py
 
 WORKDIR /app
 

@@ -153,12 +153,18 @@ def callback(ch, method, properties, body):
         
         logger.info("ns-export zakończone sukcesem.")
         
-        generated_model_path = f"/app/generated_models/{timestamp}_{model_type}.ply"
-        if model_type == "room":
-            blob_path = f"models/rooms/{timestamp}_{model_type}.ply"
-        elif model_type == "object":
-            blob_path = f"models/objects/{timestamp}_{model_type}.ply"
+        generated_model_path = f"/app/generated_models/{timestamp}_{model_type}"
 
+        logger.info("Konwertuję model do formatu SPLAT...")
+        convert_command = f"python convert.py {generated_model_path}.ply --output {generated_model_path}.splat"
+        exit_code = run_command(convert_command)
+
+        if model_type == "room":
+            blob_path = f"models/rooms/{timestamp}_{model_type}.splat"
+        elif model_type == "object":
+            blob_path = f"models/objects/{timestamp}_{model_type}.splat"
+
+        generated_model_path = f"/app/generated_models/{timestamp}_{model_type}.splat"        
         upload_to_blob(container_name, generated_model_path, blob_path)
 
     except json.JSONDecodeError:

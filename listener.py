@@ -5,6 +5,7 @@ import logging
 import sys
 import os
 import json
+import shutil
 from azure.storage.blob import BlobServiceClient
 
 AZURE_STORAGE_CONNECTION_STRING = os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
@@ -96,6 +97,7 @@ def callback(ch, method, properties, body):
         message = json.loads(body)
 
         container_name = message.get("userId")
+        id = message.get("id")
         blob_path = message.get("blob_path")
         data_type = message.get("data_type")
         model_type = message.get("model_type")
@@ -160,12 +162,16 @@ def callback(ch, method, properties, body):
         exit_code = run_command(convert_command)
 
         if model_type == "room":
-            blob_path = f"models/rooms/{timestamp}_{model_type}.splat"
+            blob_path = f"rooms/{id}/{timestamp}_{model_type}.splat"
         elif model_type == "object":
-            blob_path = f"models/objects/{timestamp}_{model_type}.splat"
+            blob_path = f"objects/{id}/{timestamp}_{model_type}.splat"
 
         generated_model_path = f"/app/generated_models/{timestamp}_{model_type}.splat"        
         upload_to_blob(container_name, generated_model_path, blob_path)
+
+        shutil.rmtree("/app/generated_models", ignore_errors=True)
+        shutil.rmtree("/app/outputs", ignore_errors=True)
+        shutil.rmtree("/app/rooms", ignore_errors=True) if model_type == "room" else shutil.rmtree("/app/objects", ignore_errors=True)
 
     except json.JSONDecodeError:
         logger.error("Nie udało się sparsować wiadomości JSON.")

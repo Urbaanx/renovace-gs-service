@@ -2,7 +2,7 @@ FROM ghcr.io/nerfstudio-project/nerfstudio:latest
 
 RUN python3 -m pip install --no-cache-dir pika
 RUN python3 -m pip install --no-cache-dir azure.storage.blob
-
+RUN python3 -m pip install --no-cache-dir requests
 COPY listener.py /app/listener.py
 COPY convert.py /app/convert.py
 

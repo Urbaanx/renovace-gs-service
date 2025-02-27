@@ -12,7 +12,7 @@ git clone https://github.com/PZ-III/gs-service
 cd gs-service
 ```
 
-### 3. Create .env file with AZURE_STORAGE_CONNECTION_STRING
+### 3. Create .env file with AZURE_STORAGE_CONNECTION_STRING and API_KEY
 
 ### 4. Open terminal in gs-service directory and run docker-compose
 ```bash

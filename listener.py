@@ -6,6 +6,7 @@ import sys
 import os
 import json
 import shutil
+import requests
 from azure.storage.blob import BlobServiceClient
 
 AZURE_STORAGE_CONNECTION_STRING = os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
@@ -77,6 +78,39 @@ def find_latest_model_directory(base_path):
     except Exception as e:
         logger.error(f"Błąd podczas wyszukiwania najnowszego katalogu: {e}")
         return None
+    
+def update_room_status(room_id, secKey, value):
+    url = "https://host.docker.internal:7266/api/Room/gsService"
+    params = {
+        "id": room_id,
+        "secKey": secKey,
+        "value": value
+    }
+    try:
+        response = requests.put(url, params=params, verify=False)
+        if response.status_code == 200:
+            logger.info(f"Zaktualizowano status pokoju {room_id} na {value}")
+        else:
+            logger.error(f"Błąd podczas aktualizacji statusu pokoju {room_id}")
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Błąd podczas łączenia z serwerem: {e}")
+
+def update_object_status(object_id, secKey, value):
+    url = "https://host.docker.internal:7266/api/Object/gsService"
+    params = {
+        "id": object_id,
+        "secKey": secKey,
+        "value": value
+    }
+    try:
+        response = requests.put(url, params=params, verify=False)
+        if response.status_code == 200:
+            logger.info(f"Zaktualizowano status obiektu {object_id} na {value}")
+        else:
+            logger.error(f"Błąd podczas aktualizacji statusu obiektu {object_id}")
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Błąd podczas łączenia z serwerem: {e}")
+
 
 def run_command(command):
     process = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -103,6 +137,7 @@ def callback(ch, method, properties, body):
         model_type = message.get("model_type")
         num_frames_target = message.get("num_frames_target", 300)
         max_num_iterations = message.get("max_num_iterations", 25000)
+        api_key = os.environ.get("API_KEY")
 
         if not container_name or not blob_path:
             logger.error("Brak wymaganych pól w wiadomości.")
@@ -145,8 +180,7 @@ def callback(ch, method, properties, body):
         if model_path:
             logger.info(f"Najbardziej aktualny model: {model_path}")
 
-        timestamp = time.strftime("%Y-%m-%d-%H:%M:%S", time.localtime())
-        export_command = f"ns-export gaussian-splat --load-config {model_path}/config.yml --output-dir /app/generated_models --output-filename {timestamp}_{model_type}.ply"
+        export_command = f"ns-export gaussian-splat --load-config {model_path}/config.yml --output-dir /app/generated_models --output-filename {id}.ply"
         logger.info(f"Uruchamiam ns-export: {export_command}")
         exit_code = run_command(export_command)
         if exit_code != 0:
@@ -155,19 +189,25 @@ def callback(ch, method, properties, body):
         
         logger.info("ns-export zakończone sukcesem.")
         
-        generated_model_path = f"/app/generated_models/{timestamp}_{model_type}"
+        generated_model_path = f"/app/generated_models/{id}"
 
         logger.info("Konwertuję model do formatu SPLAT...")
         convert_command = f"python convert.py {generated_model_path}.ply --output {generated_model_path}.splat"
         exit_code = run_command(convert_command)
+        if exit_code != 0:
+            logger.error(f"Konwersja modelu zakończyła się błędem, kod: {exit_code}")
+            return
+        
+        generated_model_path = f"/app/generated_models/{id}.splat"
 
         if model_type == "room":
-            blob_path = f"rooms/{id}/{timestamp}_{model_type}.splat"
+            blob_path = f"rooms/{id}/{id}.splat"
+            upload_to_blob(container_name, generated_model_path, blob_path)
+            update_room_status(id, api_key, True)
         elif model_type == "object":
-            blob_path = f"objects/{id}/{timestamp}_{model_type}.splat"
-
-        generated_model_path = f"/app/generated_models/{timestamp}_{model_type}.splat"        
-        upload_to_blob(container_name, generated_model_path, blob_path)
+            blob_path = f"objects/{id}/{id}.splat"
+            upload_to_blob(container_name, generated_model_path, blob_path)
+            update_object_status(id, api_key, True)
 
         shutil.rmtree("/app/generated_models", ignore_errors=True)
         shutil.rmtree("/app/outputs", ignore_errors=True)

@@ -202,11 +202,17 @@ def callback(ch, method, properties, body):
 
         if model_type == "room":
             blob_path = f"rooms/{id}/{id}.splat"
+            blob_path_thumbnail = f"rooms/{id}/{id}.png"
+            generated_model_thumbnail_path = f"/app/rooms/{id}/colmap_output/images/frame_00001.png"
             upload_to_blob(container_name, generated_model_path, blob_path)
+            upload_to_blob(container_name, generated_model_thumbnail_path, blob_path_thumbnail)
             update_room_status(id, api_key, True)
         elif model_type == "object":
             blob_path = f"objects/{id}/{id}.splat"
+            blob_path_thumbnail = f"objects/{id}/{id}.png"
+            generated_model_thumbnail_path = f"/app/objects/{id}/colmap_output/images/frame_00001.png"
             upload_to_blob(container_name, generated_model_path, blob_path)
+            upload_to_blob(container_name, generated_model_thumbnail_path, blob_path_thumbnail)
             update_object_status(id, api_key, True)
 
         shutil.rmtree("/app/generated_models", ignore_errors=True)

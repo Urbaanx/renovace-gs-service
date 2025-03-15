@@ -178,6 +178,13 @@ def run_command(command):
                              
     return process.returncode
 
+def cleanup():
+    shutil.rmtree("/app/outputs", ignore_errors=True)
+    shutil.rmtree("/app/rooms", ignore_errors=True)
+    shutil.rmtree("/app/objects", ignore_errors=True)
+    os.remove("/app/colmap.log")
+    shutil.rmtree("/app/generated_models", ignore_errors=True)
+
 def callback(ch, method, properties, body):
     """
     Obsługuje wiadomości RabbitMQ, pobiera plik z Azure Blob Storage i uruchamia procesowanie, a następnie trening.
@@ -217,42 +224,46 @@ def callback(ch, method, properties, body):
             process_command = f"ns-process-data video --data {local_file} --output-dir {output_dir} --num-frames-target {num_frames_target}"
         elif data_type == "images":
             process_command = f"ns-process-data images --data {local_dir} --output-dir {output_dir} --num-frames-target {num_frames_target}" # nie przetestowane
-        logger.info(f"Uruchamiam ns-process-data: {process_command}")
 
-        matched_percentage = 0
+        matched_percentage = []
+        colmap_counter = 0
 
-        exit_code_colmap = run_command(process_command)
-        if exit_code_colmap != 0:
-            logger.error(f"ns-process-data zakończyło się błędem, kod: {exit_code_colmap}")
-            error_json = {
-                "step" : "ns-process-data",
-                "error_code" : exit_code_colmap,
-            }
-            error = json.dumps(error_json)
-            throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
-            shutil.rmtree("/app/colmap.log", ignore_errors=True)
-
-            return
+        while colmap_counter < 3:
+            logger.info(f"Uruchamiam ns-process-data, próba {colmap_counter + 1}: {process_command}")
+            exit_code_colmap = run_command(process_command)
+            if exit_code_colmap != 0:
+                logger.error(f"ns-process-data zakończyło się błędem, kod: {exit_code_colmap}")
+                error_json = {
+                    "step" : "ns-process-data",
+                    "error_code" : exit_code_colmap,
+                }
+                error = json.dumps(error_json)
+                throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
+                cleanup()
+                return
+            
+            with open("/app/colmap.log", "r", encoding="utf-8") as log_file:
+                for line in log_file:
+                    match = re.search(r'(\d+\.\d+)%', line)
+                    if match:
+                        matched_percentage.append(float(match.group(1)))
+                        break
+            if max(matched_percentage) >= 50:
+                break
+            colmap_counter += 1
         
-        with open("/app/colmap.log", "r", encoding="utf-8") as log_file:
-            for line in log_file:
-                match = re.search(r'(\d+\.\d+)%', line)
-                if match:
-                    matched_percentage = float(match.group(1))
-                    break
-        
-        if matched_percentage < 50:
-            logger.error(f"ns-process-data zakończyło się błędem, dopasowanie wyniosło {matched_percentage}%")
+        if max(matched_percentage) < 50:
+            logger.error(f"ns-process-data zakończyło się błędem, dopasowanie wyniosło {max(matched_percentage)}%")
             error_json = {
                 "step" : "ns-process-data",
                 "error_code" : 1,
-                "matched_percentage" : matched_percentage
+                "matched_percentage" : max(matched_percentage)
             }
             error = json.dumps(error_json)
             throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
-            shutil.rmtree("/app/colmap.log", ignore_errors=True)
+            cleanup()
             return
-
+        
         logger.info("ns-process-data zakończone sukcesem.")
 
         if model_type == "room":
@@ -278,6 +289,7 @@ def callback(ch, method, properties, body):
 
             error = json.dumps(error_json)
             throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
+            cleanup()
             return
 
         logger.info("ns-train zakończone sukcesem.")
@@ -297,6 +309,7 @@ def callback(ch, method, properties, body):
             }
             error = json.dumps(error_json)
             throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
+            cleanup()
             return
         
         logger.info("ns-export zakończone sukcesem.")
@@ -314,6 +327,7 @@ def callback(ch, method, properties, body):
             }
             error = json.dumps(error_json)
             throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
+            cleanup()
             return
         
         generated_model_path = f"/app/generated_models/{id}.splat"
@@ -327,10 +341,7 @@ def callback(ch, method, properties, body):
             upload_to_blob(container_name, generated_model_path, blob_path)
             update_object_status(id, api_key, True)
 
-        shutil.rmtree("/app/generated_models", ignore_errors=True)
-        shutil.rmtree("/app/outputs", ignore_errors=True)
-        shutil.rmtree("/app/rooms", ignore_errors=True) if model_type == "room" else shutil.rmtree("/app/objects", ignore_errors=True)
-        shutil.rmtree("/app/colmap.log", ignore_errors=True)
+        cleanup()
 
     except json.JSONDecodeError:
         logger.error("Nie udało się sparsować wiadomości JSON.")

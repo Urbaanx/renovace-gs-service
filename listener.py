@@ -9,7 +9,10 @@ import shutil
 import requests
 import re
 import urllib.parse
+import glob
 from azure.storage.blob import BlobServiceClient
+from rembg import remove
+from PIL import Image
 
 AZURE_STORAGE_CONNECTION_STRING = os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
 LOCAL_STORAGE_ROOT = "/app"
@@ -150,6 +153,23 @@ def update_object_status(object_id, secKey, value):
         logger.error(f"Błąd podczas łączenia z serwerem: {e}")
 
 
+def remove_background_from_images(image_dir):
+    """
+    Usuwa tło z obrazów w podanym katalogu.
+    """
+    image_paths = glob.glob(os.path.join(image_dir, "*.png"))
+    
+    for image_path in image_paths:
+        try:
+            with open(image_path, "rb") as f:
+                input_image = Image.open(f).convert("RGBA")
+                output_image = remove(input_image)
+                output_image.save(image_path)
+                logger.info(f"Usunięto tło: {image_path}")
+        except Exception as e:
+            logger.error(f"Błąd przetwarzania obrazu {image_path}: {e}")
+
+
 def run_command(command):
     if command.strip().startswith("ns-process-data"):
         log_file = "/app/colmap.log"
@@ -228,41 +248,97 @@ def callback(ch, method, properties, body):
         matched_percentage = []
         colmap_counter = 0
 
-        while colmap_counter < 3:
-            logger.info(f"Uruchamiam ns-process-data, próba {colmap_counter + 1}: {process_command}")
+        if model_type == "room":
+            while colmap_counter < 3:
+                logger.info(f"Uruchamiam ns-process-data, próba {colmap_counter + 1}: {process_command}")
+                exit_code_colmap = run_command(process_command)
+                if exit_code_colmap != 0:
+                    logger.error(f"ns-process-data zakończyło się błędem, kod: {exit_code_colmap}")
+                    error_json = {
+                        "step" : "ns-process-data",
+                        "error_code" : exit_code_colmap,
+                    }
+                    error = json.dumps(error_json)
+                    throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
+                    cleanup()
+                    return
+                
+                with open("/app/colmap.log", "r", encoding="utf-8") as log_file:
+                    for line in log_file:
+                        match = re.search(r'(\d+\.\d+)%', line)
+                        if match:
+                            matched_percentage.append(float(match.group(1)))
+                            break
+                os.remove("/app/colmap.log")
+                if max(matched_percentage) >= 50:
+                    break
+                colmap_counter += 1
+            
+            if max(matched_percentage) < 50:
+                logger.error(f"ns-process-data zakończyło się błędem, dopasowanie wyniosło {max(matched_percentage)}%")
+                error_json = {
+                    "step" : "ns-process-data",
+                    "error_code" : 1,
+                    "matched_percentage" : max(matched_percentage)
+                }
+                error = json.dumps(error_json)
+                throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
+                cleanup()
+                return
+        elif model_type == "object":
+            process_command = f"ns-process-data video --data {local_file} --output-dir {output_dir} --num-frames-target {num_frames_target} --skip-colmap"
+            logger.info(f"Uruchamiam ns-process-data images: {process_command}")
             exit_code_colmap = run_command(process_command)
             if exit_code_colmap != 0:
                 logger.error(f"ns-process-data zakończyło się błędem, kod: {exit_code_colmap}")
                 error_json = {
-                    "step" : "ns-process-data",
+                    "step" : "ns-process-data images",
                     "error_code" : exit_code_colmap,
                 }
                 error = json.dumps(error_json)
                 throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
                 cleanup()
                 return
-            
-            with open("/app/colmap.log", "r", encoding="utf-8") as log_file:
-                for line in log_file:
-                    match = re.search(r'(\d+\.\d+)%', line)
-                    if match:
-                        matched_percentage.append(float(match.group(1)))
-                        break
-            if max(matched_percentage) >= 50:
-                break
-            colmap_counter += 1
-        
-        if max(matched_percentage) < 50:
-            logger.error(f"ns-process-data zakończyło się błędem, dopasowanie wyniosło {max(matched_percentage)}%")
-            error_json = {
-                "step" : "ns-process-data",
-                "error_code" : 1,
-                "matched_percentage" : max(matched_percentage)
-            }
-            error = json.dumps(error_json)
-            throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
-            cleanup()
-            return
+            images_path = os.path.join(output_dir, "images")
+            remove_background_from_images(images_path)
+
+            process_command = f"ns-process-data images --data {images_path} --output-dir {output_dir}"
+            while colmap_counter < 3:
+                logger.info(f"Uruchamiam ns-process-data, próba {colmap_counter + 1}: {process_command}")
+                exit_code_colmap = run_command(process_command)
+                if exit_code_colmap != 0:
+                    logger.error(f"ns-process-data zakończyło się błędem, kod: {exit_code_colmap}")
+                    error_json = {
+                        "step" : "ns-process-data",
+                        "error_code" : exit_code_colmap,
+                    }
+                    error = json.dumps(error_json)
+                    throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
+                    cleanup()
+                    return
+                
+                with open("/app/colmap.log", "r", encoding="utf-8") as log_file:
+                    for line in log_file:
+                        match = re.search(r'(\d+\.\d+)%', line)
+                        if match:
+                            matched_percentage.append(float(match.group(1)))
+                            break
+                os.remove("/app/colmap.log")
+                if max(matched_percentage) >= 50:
+                    break
+                colmap_counter += 1
+
+            if max(matched_percentage) < 50:
+                logger.error(f"ns-process-data zakończyło się błędem, dopasowanie wyniosło {max(matched_percentage)}%")
+                error_json = {
+                    "step" : "ns-process-data",
+                    "error_code" : 1,
+                    "matched_percentage" : max(matched_percentage)
+                }
+                error = json.dumps(error_json)
+                throw_error_room(id, api_key, error) if model_type == "room" else throw_error_object(id, api_key, error)
+                cleanup()
+                return
         
         logger.info("ns-process-data zakończone sukcesem.")
 

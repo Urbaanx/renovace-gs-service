@@ -154,9 +154,6 @@ def update_object_status(object_id, secKey, value):
 
 
 def remove_background_from_images(image_dir):
-    """
-    Usuwa tło z obrazów w podanym katalogu.
-    """
     image_paths = glob.glob(os.path.join(image_dir, "*.png"))
     
     for image_path in image_paths:
@@ -206,9 +203,6 @@ def cleanup():
     shutil.rmtree("/app/generated_models", ignore_errors=True)
 
 def callback(ch, method, properties, body):
-    """
-    Obsługuje wiadomości RabbitMQ, pobiera plik z Azure Blob Storage i uruchamia procesowanie, a następnie trening.
-    """
     try:
         message = json.loads(body)
 

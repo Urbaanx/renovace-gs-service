@@ -264,7 +264,6 @@ def extract_and_rename_images(zip_file_path, local_dir):
     return extract_dir
 
 def build_process_command(model_type, data_type, local_file, output_dir, num_frames_target):
-    """Build appropriate ns-process-data command based on model and data type."""
     if model_type == "room":
         if data_type == "video":
             return f"ns-process-data video --data {local_file} --output-dir {output_dir} --num-frames-target {num_frames_target}"
@@ -455,9 +454,6 @@ def callback(ch, method, properties, body):
         logger.error("Nie udało się sparsować wiadomości JSON.")
     except Exception as e:
         logger.error(f"Wystąpił błąd: {e}")
-
-
-
 
 logger.info("Starting listener...")
 connection = connect_to_rabbitmq()

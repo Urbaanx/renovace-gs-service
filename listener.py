@@ -270,7 +270,7 @@ def convert_to_jpeg(image_path):
     try:
         with Image.open(image_path) as img:
             img = img.convert("RGB")
-            img.thumbnail((400, 400))
+            img.thumbnail((640, 360))
             jpeg_path = os.path.splitext(image_path)[0] + ".jpeg"
             img.save(jpeg_path, "JPEG")
             logger.info(f"Zmieniono format na JPEG: {image_path} -> {jpeg_path}")

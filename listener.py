@@ -12,7 +12,7 @@ import urllib.parse
 import glob
 import zipfile
 from azure.storage.blob import BlobServiceClient
-from rembg import remove
+from rembg import remove, new_session
 from PIL import Image
 
 AZURE_STORAGE_CONNECTION_STRING = os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
@@ -159,12 +159,15 @@ def remove_background_from_images(image_dir):
     image_paths.extend(glob.glob(os.path.join(image_dir, "*.png")))
     image_paths.extend(glob.glob(os.path.join(image_dir, "*.jpg")))
     image_paths.extend(glob.glob(os.path.join(image_dir, "*.jpeg")))
+
+    model_name = "isnet-general-use"
+    rembg_session = new_session(model_name)
     
     for image_path in image_paths:
         try:
             with open(image_path, "rb") as f:
                 input_image = Image.open(f).convert("RGBA")
-                output_image = remove(input_image)
+                output_image = remove(input_image, session=rembg_session)
                 output_path = os.path.splitext(image_path)[0] + ".png"
                 output_image.save(output_path)
                 if output_path != image_path:
@@ -263,6 +266,19 @@ def extract_and_rename_images(zip_file_path, local_dir):
     
     return extract_dir
 
+def convert_to_jpeg(image_path):
+    try:
+        with Image.open(image_path) as img:
+            img = img.convert("RGB")
+            img.thumbnail((400, 400))
+            jpeg_path = os.path.splitext(image_path)[0] + ".jpeg"
+            img.save(jpeg_path, "JPEG")
+            logger.info(f"Zmieniono format na JPEG: {image_path} -> {jpeg_path}")
+            return jpeg_path
+    except Exception as e:
+        logger.error(f"Błąd konwersji obrazu {image_path}: {e}")
+        return None
+
 def build_process_command(model_type, data_type, local_file, output_dir, num_frames_target):
     if model_type == "room":
         if data_type == "video":
@@ -275,7 +291,7 @@ def build_process_command(model_type, data_type, local_file, output_dir, num_fra
         else:  # data_type == "images" 
             return f"ns-process-data images --data {local_file} --output-dir {output_dir}"
         
-def process_data(model_type, data_type, local_file, local_dir, output_dir, id, api_key, num_frames_target):
+def process_data(model_type, data_type, local_file, local_dir, output_dir, num_frames_target):
     matched_percentage = []
     matched_percentage_found = False
     colmap_counter = 0
@@ -316,6 +332,7 @@ def process_data(model_type, data_type, local_file, local_dir, output_dir, id, a
     process_command = build_process_command(model_type, data_type, local_file, output_dir, num_frames_target)
     
     while colmap_counter < 3:
+        matched_percentage_found = False
         logger.info(f"Uruchamiam ns-process-data, próba {colmap_counter + 1}: {process_command}")
         exit_code_colmap = run_command(process_command)
         if exit_code_colmap != 0:
@@ -390,18 +407,19 @@ def callback(ch, method, properties, body):
         local_dir = os.path.dirname(local_file)
         output_dir = os.path.join(local_dir, "colmap_output")
 
-        if not process_data(model_type, data_type, local_file, local_dir, output_dir, id, api_key, num_frames_target):
+        if not process_data(model_type, data_type, local_file, local_dir, output_dir, num_frames_target):
             return
 
         logger.info("ns-process-data zakończone sukcesem.")
 
         if model_type == "room":
-            blob_path_thumbnail = f"rooms/{id}/{id}.png"
+            blob_path_thumbnail = f"rooms/{id}/{id}.jpeg"
             generated_model_thumbnail_path = f"/app/rooms/{id}/colmap_output/images/frame_00001.png"
         else:  # model_type == "object"
-            blob_path_thumbnail = f"objects/{id}/{id}.png"
+            blob_path_thumbnail = f"objects/{id}/{id}.jpeg"
             generated_model_thumbnail_path = f"/app/objects/{id}/colmap_output/images/frame_00001.png"
         
+        generated_model_thumbnail_path = convert_to_jpeg(generated_model_thumbnail_path)
         upload_to_blob(container_name, generated_model_thumbnail_path, blob_path_thumbnail)
 
         train_command = f"ns-train splatfacto --data {output_dir} --max-num-iterations {max_num_iterations} --viewer.quit-on-train-completion True"

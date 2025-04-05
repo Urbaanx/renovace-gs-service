@@ -160,14 +160,13 @@ def remove_background_from_images(image_dir):
     image_paths.extend(glob.glob(os.path.join(image_dir, "*.jpg")))
     image_paths.extend(glob.glob(os.path.join(image_dir, "*.jpeg")))
 
-    model_name = "isnet-general-use"
-    rembg_session = new_session(model_name)
+    rembg_session = new_session()
     
     for image_path in image_paths:
         try:
             with open(image_path, "rb") as f:
                 input_image = Image.open(f).convert("RGBA")
-                output_image = remove(input_image, session=rembg_session)
+                output_image = remove(input_image)
                 output_path = os.path.splitext(image_path)[0] + ".png"
                 output_image.save(output_path)
                 if output_path != image_path:

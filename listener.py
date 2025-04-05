@@ -166,7 +166,7 @@ def remove_background_from_images(image_dir):
         try:
             with open(image_path, "rb") as f:
                 input_image = Image.open(f).convert("RGBA")
-                output_image = remove(input_image)
+                output_image = remove(input_image, session=rembg_session)
                 output_path = os.path.splitext(image_path)[0] + ".png"
                 output_image.save(output_path)
                 if output_path != image_path:

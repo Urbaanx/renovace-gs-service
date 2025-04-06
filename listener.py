@@ -36,10 +36,11 @@ logger.addHandler(file_handler)
 
 def connect_to_rabbitmq():
     retries = 5
+    global connection
     while retries:
         try:
             logger.info("Connecting to RabbitMQ...")
-            connection = pika.BlockingConnection(pika.ConnectionParameters(host='rabbitmq'))
+            connection = pika.BlockingConnection(pika.ConnectionParameters(host='rabbitmq', heartbeat=6000))
             logger.info("Connected to RabbitMQ") 
             return connection
         except pika.exceptions.AMQPConnectionError:
@@ -380,6 +381,7 @@ def report_error(step, error_code, model_type, additional_data=None):
     return False
 
 def callback(ch, method, properties, body):
+    global connection
     try:
         message = json.loads(body)
 
@@ -464,21 +466,44 @@ def callback(ch, method, properties, body):
             blob_path = f"objects/{id}/{id}.splat"
             upload_to_blob(container_name, generated_model_path, blob_path)
             update_object_status(id, api_key, True)
-
         cleanup()
-
+        ch.basic_ack(delivery_tag=method.delivery_tag)
     except json.JSONDecodeError:
         logger.error("Nie udało się sparsować wiadomości JSON.")
     except Exception as e:
         logger.error(f"Wystąpił błąd: {e}")
+        ch.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
+    finally:
+        connection.process_data_events()
 
-logger.info("Starting listener...")
-connection = connect_to_rabbitmq()
-channel = connection.channel()
+def start_listener():
+    global connection
+    while True:
+        try:
+            logger.info("Starting listener...")
+            connection = connect_to_rabbitmq()
+            channel = connection.channel()
 
-logger.info("Declaring queue...")
-channel.queue_declare(queue='nerfstudio_commands')
+            logger.info("Declaring queue...")
+            channel.queue_declare(queue='nerfstudio_commands', durable=True, exclusive=False, auto_delete=False, arguments=None)
 
-logger.info("Waiting for messages...")
-channel.basic_consume(queue='nerfstudio_commands', on_message_callback=callback, auto_ack=True)
-channel.start_consuming()
+            logger.info("Waiting for messages...")
+            channel.basic_consume(queue='nerfstudio_commands', on_message_callback=callback, auto_ack=False)
+            channel.start_consuming()
+        except pika.exceptions.AMQPConnectionError as e:
+            logger.error(f"Błąd połączenia z RabbitMQ: {e}")
+            time.sleep(5)
+        except Exception as e:
+            logger.error(f"Błąd w listener.py: {e}")
+            time.sleep(5)
+            
+
+if __name__ == "__main__":
+    try:
+        start_listener()
+    except KeyboardInterrupt:
+        logger.info("Zatrzymano listener.")
+        cleanup()
+    except Exception as e:
+        logger.error(f"Błąd krytyczny: {e}")
+        cleanup()

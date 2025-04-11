@@ -40,7 +40,7 @@ def connect_to_rabbitmq():
     while retries:
         try:
             logger.info("Connecting to RabbitMQ...")
-            connection = pika.BlockingConnection(pika.ConnectionParameters(host='rabbitmq', heartbeat=6000))
+            connection = pika.BlockingConnection(pika.ConnectionParameters(host='rabbitmq', heartbeat=0))
             logger.info("Connected to RabbitMQ") 
             return connection
         except pika.exceptions.AMQPConnectionError:

@@ -291,7 +291,7 @@ def build_process_command(model_type, data_type, local_file, output_dir, num_fra
         else:  # data_type == "images" 
             return f"ns-process-data images --data {local_file} --output-dir {output_dir}"
         
-def process_data(model_type, data_type, local_file, local_dir, output_dir, num_frames_target):
+def process_data(model_id, model_type, data_type, local_file, local_dir, output_dir, num_frames_target):
     matched_percentage = []
     matched_percentage_found = False
     colmap_counter = 0
@@ -300,7 +300,7 @@ def process_data(model_type, data_type, local_file, local_dir, output_dir, num_f
         extract_dir = extract_and_rename_images(local_file, local_dir)
         if not extract_dir:
             logger.error("Nie udało się przetworzyć pliku ZIP, anulowanie procesu.")
-            report_error("extract_and_rename_images", 1, model_type)
+            report_error(model_id, "extract_and_rename_images", 1, model_type)
             return False
         local_file = extract_dir
     
@@ -313,7 +313,7 @@ def process_data(model_type, data_type, local_file, local_dir, output_dir, num_f
         exit_code_extract = run_command(extract_command)
         if exit_code_extract != 0:
             logger.error(f"Ekstrakcja klatek zakończyła się błędem, kod: {exit_code_extract}")
-            report_error("ns-process-data frame extraction", exit_code_extract, model_type)
+            report_error(model_id, "ns-process-data frame extraction", exit_code_extract, model_type)
             return False
         
         images_path = os.path.join(output_dir, "images")
@@ -337,7 +337,7 @@ def process_data(model_type, data_type, local_file, local_dir, output_dir, num_f
         exit_code_colmap = run_command(process_command)
         if exit_code_colmap != 0:
             logger.error(f"ns-process-data zakończyło się błędem, kod: {exit_code_colmap}")
-            report_error("ns-process-data", exit_code_colmap, model_type)
+            report_error(model_id, "ns-process-data", exit_code_colmap, model_type)
             return False
         
         colmap_counter += 1
@@ -359,12 +359,12 @@ def process_data(model_type, data_type, local_file, local_dir, output_dir, num_f
 
     if matched_percentage_found and max(matched_percentage) < 50:
         logger.error(f"ns-process-data zakończyło się błędem, dopasowanie wyniosło {max(matched_percentage)}%")
-        report_error("ns-process-data", 1, model_type, {"matched_percentage": max(matched_percentage)})
+        report_error(model_id, "ns-process-data", 1, model_type, {"matched_percentage": max(matched_percentage)})
         return False
     
     return True
 
-def report_error(step, error_code, model_type, additional_data=None):
+def report_error(model_id, step, error_code, model_type, additional_data=None):
     api_key = os.environ.get("API_KEY")
     error_json = {
         "step": step,
@@ -386,7 +386,7 @@ def callback(ch, method, properties, body):
         message = json.loads(body)
 
         container_name = message.get("userId")
-        id = message.get("id")
+        model_id = message.get("id")
         blob_path = message.get("blob_path")
         data_type = message.get("data_type")
         model_type = message.get("model_type")
@@ -402,23 +402,23 @@ def callback(ch, method, properties, body):
 
         local_file = download_blob(container_name, blob_path)
         if not local_file:
-            report_error("download_blob", 1, model_type)
+            report_error(model_id,"download_blob", 1, model_type)
             return
 
         local_dir = os.path.dirname(local_file)
         output_dir = os.path.join(local_dir, "colmap_output")
 
-        if not process_data(model_type, data_type, local_file, local_dir, output_dir, num_frames_target):
+        if not process_data(model_id, model_type, data_type, local_file, local_dir, output_dir, num_frames_target):
             return
 
         logger.info("ns-process-data zakończone sukcesem.")
 
         if model_type == "room":
-            blob_path_thumbnail = f"rooms/{id}/{id}.jpeg"
-            generated_model_thumbnail_path = f"/app/rooms/{id}/colmap_output/images/frame_00001.png"
+            blob_path_thumbnail = f"rooms/{model_id}/{model_id}.jpeg"
+            generated_model_thumbnail_path = f"/app/rooms/{model_id}/colmap_output/images/frame_00001.png"
         else:  # model_type == "object"
-            blob_path_thumbnail = f"objects/{id}/{id}.jpeg"
-            generated_model_thumbnail_path = f"/app/objects/{id}/colmap_output/images/frame_00001.png"
+            blob_path_thumbnail = f"objects/{model_id}/{model_id}.jpeg"
+            generated_model_thumbnail_path = f"/app/objects/{model_id}/colmap_output/images/frame_00001.png"
         
         generated_model_thumbnail_path = convert_to_jpeg(generated_model_thumbnail_path)
         upload_to_blob(container_name, generated_model_thumbnail_path, blob_path_thumbnail)
@@ -428,7 +428,7 @@ def callback(ch, method, properties, body):
         
         exit_code_train = run_command(train_command)
         if exit_code_train != 0:
-            report_error("ns-train", exit_code_train, model_type)
+            report_error(model_id, "ns-train", exit_code_train, model_type)
             return
 
         logger.info("ns-train zakończone sukcesem.")
@@ -437,35 +437,35 @@ def callback(ch, method, properties, body):
         if model_path:
             logger.info(f"Najbardziej aktualny model: {model_path}")
 
-        export_command = f"ns-export gaussian-splat --load-config {model_path}/config.yml --output-dir /app/generated_models --output-filename {id}.ply"
+        export_command = f"ns-export gaussian-splat --load-config {model_path}/config.yml --output-dir /app/generated_models --output-filename {model_id}.ply"
         logger.info(f"Uruchamiam ns-export: {export_command}")
         
         exit_code_export = run_command(export_command)
         if exit_code_export != 0:
-            report_error("ns-export", exit_code_export, model_type)
+            report_error(model_id, "ns-export", exit_code_export, model_type)
             return
         
         logger.info("ns-export zakończone sukcesem.")
         
-        generated_model_path = f"/app/generated_models/{id}"
+        generated_model_path = f"/app/generated_models/{model_id}"
         logger.info("Konwertuję model do formatu SPLAT...")
         
         convert_command = f"python convert.py {generated_model_path}.ply --output {generated_model_path}.splat"
         exit_code_convert = run_command(convert_command)
         if exit_code_convert != 0:
-            report_error("convert", exit_code_convert, model_type)
+            report_error(model_id, "convert", exit_code_convert, model_type)
             return
         
-        generated_model_path = f"/app/generated_models/{id}.splat"
+        generated_model_path = f"/app/generated_models/{model_id}.splat"
 
         if model_type == "room":
-            blob_path = f"rooms/{id}/{id}.splat"
+            blob_path = f"rooms/{model_id}/{model_id}.splat"
             upload_to_blob(container_name, generated_model_path, blob_path)
-            update_room_status(id, api_key, True)
+            update_room_status(model_id, api_key, True)
         else:  # model_type == "object"
-            blob_path = f"objects/{id}/{id}.splat"
+            blob_path = f"objects/{model_id}/{model_id}.splat"
             upload_to_blob(container_name, generated_model_path, blob_path)
-            update_object_status(id, api_key, True)
+            update_object_status(model_id, api_key, True)
         cleanup()
         ch.basic_ack(delivery_tag=method.delivery_tag)
     except json.JSONDecodeError:

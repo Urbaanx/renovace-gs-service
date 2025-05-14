@@ -37,10 +37,11 @@ logger.addHandler(file_handler)
 def connect_to_rabbitmq():
     retries = 5
     global connection
+    credentials = pika.PlainCredentials(os.environ.get("RABBITMQ_USER"), os.environ.get("RABBITMQ_PASSWORD"))
     while retries:
         try:
             logger.info("Connecting to RabbitMQ...")
-            connection = pika.BlockingConnection(pika.ConnectionParameters(host='rabbitmq', heartbeat=0))
+            connection = pika.BlockingConnection(pika.ConnectionParameters(host='20.215.203.12', heartbeat=0, credentials=credentials))
             logger.info("Connected to RabbitMQ") 
             return connection
         except pika.exceptions.AMQPConnectionError:

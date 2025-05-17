@@ -485,6 +485,8 @@ def start_listener():
             connection = connect_to_rabbitmq()
             channel = connection.channel()
 
+            channel.basic_qos(prefetch_count=1)
+
             logger.info("Declaring queue...")
             channel.queue_declare(queue='nerfstudio_commands', durable=True, exclusive=False, auto_delete=False, arguments=None)
 

@@ -37,11 +37,11 @@ logger.addHandler(file_handler)
 def connect_to_rabbitmq():
     retries = 5
     global connection
-    credentials = pika.PlainCredentials(os.environ.get("RABBITMQ_USER"), os.environ.get("RABBITMQ_PASSWORD"))
+    #credentials = pika.PlainCredentials(os.environ.get("RABBITMQ_USER"), os.environ.get("RABBITMQ_PASSWORD"))
     while retries:
         try:
             logger.info("Connecting to RabbitMQ...")
-            connection = pika.BlockingConnection(pika.ConnectionParameters(host='20.215.203.12', heartbeat=0, credentials=credentials))
+            connection = pika.BlockingConnection(pika.ConnectionParameters(host='rabbitmq', heartbeat=0))
             logger.info("Connected to RabbitMQ") 
             return connection
         except pika.exceptions.AMQPConnectionError:
@@ -375,9 +375,9 @@ def report_error(model_id, step, error_code, model_type, additional_data=None):
         error_json.update(additional_data)
     error = json.dumps(error_json)
     if model_type == "room":
-        throw_error_room(id, api_key, error)
+        throw_error_room(model_id, api_key, error)
     else:
-        throw_error_object(id, api_key, error)
+        throw_error_object(model_id, api_key, error)
     cleanup()
     return False
 

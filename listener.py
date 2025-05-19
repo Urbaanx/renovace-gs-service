@@ -88,7 +88,7 @@ def find_latest_model_directory(base_path):
         return None
     
 def throw_error_room(room_id, secKey, error):
-    base_url = "https://host.docker.internal:7266/api/Room/gsService/error"
+    base_url = "https://renovace-api.ais.pl/api/Room/gsService/error"
     
     if isinstance(error, dict):
         error = json.dumps(error)
@@ -106,7 +106,7 @@ def throw_error_room(room_id, secKey, error):
         logger.error(f"Błąd podczas łączenia z serwerem: {e}")
 
 def throw_error_object(object_id, secKey, error):
-    base_url = "https://host.docker.internal:7266/api/Object/gsService/error"
+    base_url = "https://renovace-api.ais.pl/api/Object/gsService/error"
     
     if isinstance(error, dict):
         error = json.dumps(error)
@@ -124,7 +124,7 @@ def throw_error_object(object_id, secKey, error):
         logger.error(f"Błąd podczas łączenia z serwerem: {e}")
     
 def update_room_status(room_id, secKey, value):
-    url = "https://host.docker.internal:7266/api/Room/gsService/modelGenerated"
+    url = "https://renovace-api.ais.pl/api/Room/gsService/modelGenerated"
     params = {
         "id": room_id,
         "secKey": secKey,
@@ -140,7 +140,7 @@ def update_room_status(room_id, secKey, value):
         logger.error(f"Błąd podczas łączenia z serwerem: {e}")
 
 def update_object_status(object_id, secKey, value):
-    url = "https://host.docker.internal:7266/api/Object/gsService/modelGenerated"
+    url = "https://renovace-api.ais.pl/api/Object/gsService/modelGenerated"
     params = {
         "id": object_id,
         "secKey": secKey,

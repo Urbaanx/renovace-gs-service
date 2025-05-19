@@ -88,7 +88,7 @@ def find_latest_model_directory(base_path):
         return None
     
 def throw_error_room(room_id, secKey, error):
-    base_url = "https://renovace-api.ais.pl/api/Room/gsService/error"
+    base_url = "https://host.docker.internal:7266/api/Room/gsService/error"
     
     if isinstance(error, dict):
         error = json.dumps(error)
@@ -106,7 +106,7 @@ def throw_error_room(room_id, secKey, error):
         logger.error(f"Błąd podczas łączenia z serwerem: {e}")
 
 def throw_error_object(object_id, secKey, error):
-    base_url = "https://renovace-api.ais.pl/api/Object/gsService/error"
+    base_url = "https://host.docker.internal:7266/api/Object/gsService/error"
     
     if isinstance(error, dict):
         error = json.dumps(error)
@@ -124,7 +124,7 @@ def throw_error_object(object_id, secKey, error):
         logger.error(f"Błąd podczas łączenia z serwerem: {e}")
     
 def update_room_status(room_id, secKey, value):
-    url = "https://renovace-api.ais.pl/api/Room/gsService/modelGenerated"
+    url = "https://host.docker.internal:7266/api/Room/gsService/modelGenerated"
     params = {
         "id": room_id,
         "secKey": secKey,
@@ -140,7 +140,7 @@ def update_room_status(room_id, secKey, value):
         logger.error(f"Błąd podczas łączenia z serwerem: {e}")
 
 def update_object_status(object_id, secKey, value):
-    url = "https://renovace-api.ais.pl/api/Object/gsService/modelGenerated"
+    url = "https://host.docker.internal:7266/api/Object/gsService/modelGenerated"
     params = {
         "id": object_id,
         "secKey": secKey,
@@ -392,11 +392,13 @@ def callback(ch, method, properties, body):
         data_type = message.get("data_type")
         model_type = message.get("model_type")
         num_frames_target = message.get("num_frames_target", 300)
-        max_num_iterations = message.get("max_num_iterations", 25000)
+        max_num_iterations = message.get("max_num_iterations", 15000)
         api_key = os.environ.get("API_KEY")
 
         if not container_name or not blob_path:
             logger.error("Brak wymaganych pól w wiadomości.")
+            report_error(model_id, "bad_message", 1, model_type)
+            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
 
         logger.info(f"Otrzymano żądanie przetwarzania danych: {blob_path}")
@@ -404,12 +406,14 @@ def callback(ch, method, properties, body):
         local_file = download_blob(container_name, blob_path)
         if not local_file:
             report_error(model_id,"download_blob", 1, model_type)
+            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
 
         local_dir = os.path.dirname(local_file)
         output_dir = os.path.join(local_dir, "colmap_output")
 
         if not process_data(model_id, model_type, data_type, local_file, local_dir, output_dir, num_frames_target):
+            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
 
         logger.info("ns-process-data zakończone sukcesem.")
@@ -430,6 +434,7 @@ def callback(ch, method, properties, body):
         exit_code_train = run_command(train_command)
         if exit_code_train != 0:
             report_error(model_id, "ns-train", exit_code_train, model_type)
+            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
 
         logger.info("ns-train zakończone sukcesem.")
@@ -444,6 +449,7 @@ def callback(ch, method, properties, body):
         exit_code_export = run_command(export_command)
         if exit_code_export != 0:
             report_error(model_id, "ns-export", exit_code_export, model_type)
+            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
         
         logger.info("ns-export zakończone sukcesem.")
@@ -455,6 +461,7 @@ def callback(ch, method, properties, body):
         exit_code_convert = run_command(convert_command)
         if exit_code_convert != 0:
             report_error(model_id, "convert", exit_code_convert, model_type)
+            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
         
         generated_model_path = f"/app/generated_models/{model_id}.splat"
@@ -471,9 +478,10 @@ def callback(ch, method, properties, body):
         ch.basic_ack(delivery_tag=method.delivery_tag)
     except json.JSONDecodeError:
         logger.error("Nie udało się sparsować wiadomości JSON.")
+        ch.basic_ack(delivery_tag=method.delivery_tag)
     except Exception as e:
         logger.error(f"Wystąpił błąd: {e}")
-        ch.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
+        ch.basic_ack(delivery_tag=method.delivery_tag)
     finally:
         connection.process_data_events()
 

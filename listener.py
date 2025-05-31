@@ -34,22 +34,6 @@ file_handler.setLevel(logging.DEBUG)
 file_handler.setFormatter(formatter)
 logger.addHandler(file_handler)
 
-def connect_to_rabbitmq():
-    retries = 5
-    global connection
-    credentials = pika.PlainCredentials(os.environ.get("RABBITMQ_USER"), os.environ.get("RABBITMQ_PASSWORD"))
-    while retries:
-        try:
-            logger.info("Connecting to RabbitMQ...")
-            connection = pika.BlockingConnection(pika.ConnectionParameters(host='20.215.203.12', heartbeat=3600, credentials=credentials))
-            logger.info("Connected to RabbitMQ") 
-            return connection
-        except pika.exceptions.AMQPConnectionError:
-            logger.warning("RabbitMQ niedostępny, ponawianie próby połączenia...")
-            time.sleep(5)
-            retries -= 1
-    raise Exception("Nie udało się połączyć z RabbitMQ")
-
 def download_blob(container_name, blob_path):
     try:
         local_file_path = os.path.join(LOCAL_STORAGE_ROOT, blob_path)
@@ -308,8 +292,6 @@ def process_data(model_id, model_type, data_type, local_file, local_dir, output_
     
     if model_type == "object" and data_type == "video":
         logger.info(f"Przetwarzanie obiektu z wideo: {local_file}")
-
-        connection.process_data_events()
         
         extract_command = f"ns-process-data video --data {local_file} --output-dir {output_dir} --num-frames-target {num_frames_target} --skip-colmap"
         logger.info(f"Uruchamiam ekstrakcję klatek z wideo: {extract_command}")
@@ -319,12 +301,10 @@ def process_data(model_id, model_type, data_type, local_file, local_dir, output_
             logger.error(f"Ekstrakcja klatek zakończyła się błędem, kod: {exit_code_extract}")
             report_error(model_id, "ns-process-data frame extraction", exit_code_extract, model_type)
             return False
-        connection.process_data_events()
         
         images_path = os.path.join(output_dir, "images")
         logger.info(f"Usuwanie tła z wyekstrahowanych klatek w: {images_path}")
         remove_background_from_images(images_path)
-        connection.process_data_events()
         
         local_file = images_path
         data_type = "images"
@@ -334,14 +314,11 @@ def process_data(model_id, model_type, data_type, local_file, local_dir, output_
     elif model_type == "object" and data_type == "images":
         logger.info(f"Usuwanie tła z obrazów dla obiektu: {local_file}")
         remove_background_from_images(local_file)
-        connection.process_data_events()
     
     process_command = build_process_command(model_type, data_type, local_file, output_dir, num_frames_target)
     
-    connection.process_data_events()
 
     while colmap_counter < 3:
-        connection.process_data_events()
         matched_percentage_found = False
         logger.info(f"Uruchamiam ns-process-data, próba {colmap_counter + 1}: {process_command}")
         exit_code_colmap = run_command(process_command)
@@ -349,7 +326,6 @@ def process_data(model_id, model_type, data_type, local_file, local_dir, output_
             logger.error(f"ns-process-data zakończyło się błędem, kod: {exit_code_colmap}")
             report_error(model_id, "ns-process-data", exit_code_colmap, model_type)
             return False
-        connection.process_data_events()
         
         colmap_counter += 1
         
@@ -374,8 +350,6 @@ def process_data(model_id, model_type, data_type, local_file, local_dir, output_
         report_error(model_id, "ns-process-data", 1, model_type, {"matched_percentage": max(matched_percentage)})
         return False
     
-    connection.process_data_events()
-    
     return True
 
 def report_error(model_id, step, error_code, model_type, additional_data=None):
@@ -394,8 +368,7 @@ def report_error(model_id, step, error_code, model_type, additional_data=None):
     cleanup()
     return False
 
-def callback(ch, method, properties, body):
-    global connection
+def callback_celery(body):
     try:
         message = json.loads(body)
 
@@ -408,13 +381,9 @@ def callback(ch, method, properties, body):
         max_num_iterations = message.get("max_num_iterations", 15000)
         api_key = os.environ.get("API_KEY")
 
-        connection.process_data_events()
-
         if not container_name or not blob_path:
             logger.error("Brak wymaganych pól w wiadomości.")
             report_error(model_id, "bad_message", 1, model_type)
-            connection.process_data_events()
-            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
 
         logger.info(f"Otrzymano żądanie przetwarzania danych: {blob_path}")
@@ -422,21 +391,13 @@ def callback(ch, method, properties, body):
         local_file = download_blob(container_name, blob_path)
         if not local_file:
             report_error(model_id,"download_blob", 1, model_type)
-            connection.process_data_events()
-            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
-        
-        connection.process_data_events()            
 
         local_dir = os.path.dirname(local_file)
         output_dir = os.path.join(local_dir, "colmap_output")
 
         if not process_data(model_id, model_type, data_type, local_file, local_dir, output_dir, num_frames_target):
-            connection.process_data_events()
-            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
-        
-        connection.process_data_events()
 
         logger.info("ns-process-data zakończone sukcesem.")
 
@@ -447,23 +408,16 @@ def callback(ch, method, properties, body):
             blob_path_thumbnail = f"objects/{model_id}/{model_id}.jpeg"
             generated_model_thumbnail_path = f"/app/objects/{model_id}/colmap_output/images/frame_00001.png"
 
-        connection.process_data_events()
-        
         generated_model_thumbnail_path = convert_to_jpeg(generated_model_thumbnail_path)
         upload_to_blob(container_name, generated_model_thumbnail_path, blob_path_thumbnail)
 
-        connection.process_data_events()
-
         train_command = f"ns-train splatfacto --data {output_dir} --max-num-iterations {max_num_iterations} --viewer.quit-on-train-completion True"
         logger.info(f"Uruchamiam ns-train: {train_command}")
-        
+
         exit_code_train = run_command(train_command)
         if exit_code_train != 0:
             report_error(model_id, "ns-train", exit_code_train, model_type)
-            connection.process_data_events()
-            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
-        connection.process_data_events()
 
         logger.info("ns-train zakończone sukcesem.")
 
@@ -473,85 +427,37 @@ def callback(ch, method, properties, body):
 
         export_command = f"ns-export gaussian-splat --load-config {model_path}/config.yml --output-dir /app/generated_models --output-filename {model_id}.ply"
         logger.info(f"Uruchamiam ns-export: {export_command}")
-        
+
         exit_code_export = run_command(export_command)
         if exit_code_export != 0:
             report_error(model_id, "ns-export", exit_code_export, model_type)
-            connection.process_data_events()
-            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
-        
-        connection.process_data_events()
-        
+
         logger.info("ns-export zakończone sukcesem.")
-        
+
         generated_model_path = f"/app/generated_models/{model_id}"
         logger.info("Konwertuję model do formatu SPLAT...")
-        
+
         convert_command = f"python convert.py {generated_model_path}.ply --output {generated_model_path}.splat"
         exit_code_convert = run_command(convert_command)
         if exit_code_convert != 0:
             report_error(model_id, "convert", exit_code_convert, model_type)
-            ch.basic_ack(delivery_tag=method.delivery_tag)
             return
-        
-        connection.process_data_events()
-        
+
         generated_model_path = f"/app/generated_models/{model_id}.splat"
 
         if model_type == "room":
             blob_path = f"rooms/{model_id}/{model_id}.splat"
             upload_to_blob(container_name, generated_model_path, blob_path)
             update_room_status(model_id, api_key, True)
-            connection.process_data_events()
         else:  # model_type == "object"
             blob_path = f"objects/{model_id}/{model_id}.splat"
             upload_to_blob(container_name, generated_model_path, blob_path)
             update_object_status(model_id, api_key, True)
-            connection.process_data_events()
         cleanup()
-        ch.basic_ack(delivery_tag=method.delivery_tag)
     except json.JSONDecodeError:
         logger.error("Nie udało się sparsować wiadomości JSON.")
-        connection.process_data_events()
-        ch.basic_ack(delivery_tag=method.delivery_tag)
     except Exception as e:
         logger.error(f"Wystąpił błąd: {e}")
-        connection.process_data_events()
-        ch.basic_ack(delivery_tag=method.delivery_tag)
     finally:
-        connection.process_data_events()
-
-def start_listener():
-    global connection
-    while True:
-        try:
-            logger.info("Starting listener...")
-            connection = connect_to_rabbitmq()
-            channel = connection.channel()
-
-            channel.basic_qos(prefetch_count=1)
-
-            logger.info("Declaring queue...")
-            channel.queue_declare(queue='nerfstudio_commands', durable=True, exclusive=False, auto_delete=False, arguments=None)
-
-            logger.info("Waiting for messages...")
-            channel.basic_consume(queue='nerfstudio_commands', on_message_callback=callback, auto_ack=True)
-            channel.start_consuming()
-        except pika.exceptions.AMQPConnectionError as e:
-            logger.error(f"Błąd połączenia z RabbitMQ: {e}")
-            time.sleep(5)
-        except Exception as e:
-            logger.error(f"Błąd w listener.py: {e}")
-            time.sleep(5)
-            
-
-if __name__ == "__main__":
-    try:
-        start_listener()
-    except KeyboardInterrupt:
-        logger.info("Zatrzymano listener.")
-        cleanup()
-    except Exception as e:
-        logger.error(f"Błąd krytyczny: {e}")
-        cleanup()
+        pass

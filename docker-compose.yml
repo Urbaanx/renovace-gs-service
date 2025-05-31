@@ -1,33 +1,10 @@
 version: '3.8'
 services:
-  rabbitmq:
-    image: rabbitmq:3-management
-    container_name: rabbitmq
-    ports:
-      - "5672:5672"
-      - "15672:15672"
-    environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
-    networks:
-      - nerfstudio_network
-    healthcheck:
-      test: ["CMD", "rabbitmqctl", "status"]
-      interval: 10s
-      retries: 5
-      start_period: 10s
-
   nerfstudio-listener:
     build: .
     container_name: nerfstudio-listener
     env_file:
       - .env
-    restart: always
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-    networks:
-      - nerfstudio_network
     runtime: nvidia
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
@@ -35,6 +12,11 @@ services:
       - AZURE_STORAGE_CONNECTION_STRING
     ports:
       - "7007:7007"
-
-networks:
-  nerfstudio_network:
+  celery-serializer:
+    build:
+      context: .
+      dockerfile: Dockerfile.serializer
+    container_name: celery-serializer
+    env_file:
+      - .env
+    command: ["python3", "celery-serializer.py"]
